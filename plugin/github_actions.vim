@@ -1,11 +1,14 @@
 vim9script
-scriptencoding utf-8
-
-import autoload 'github_actions.vim' as base
 
 if exists('g:loaded_github_actions')
   finish
 endif
-g:loaded_github_actions = 1
+if !has('vim9script') || v:version < 902 || !has('popupwin') || !has('job')
+  echoerr 'github-actions.vim requires Vim 9.2 with +popupwin and +job'
+  finish
+endif
 
-command! -nargs=0 GithubActions base.OpenPopup()
+import autoload 'github_actions.vim' as actions
+command! -nargs=? GithubActions actions.OpenPopup(<q-args>)
+command! GithubActionsToggle actions.OpenPopup()
+g:loaded_github_actions = 1

@@ -1,383 +1,216 @@
 vim9script
-scriptencoding utf-8
 
-var current_selection = 1
-var popup_content = []
-var last_click_line = -1
+import './github_actions/picker.vim' as ui
 
-var spinner = [
-			"( ●    )",
-			"(  ●   )",
-			"(   ●  )",
-			"(    ● )",
-			"(     ●)",
-			"(    ● )",
-			"(   ●  )",
-			"(  ●   )",
-			"( ●    )",
-			"(●     )"
-		]
-var spinner_location = 0
-var loading = true
-var active_popup = -1
+const Level = {Workflows: "Workflows", Runs: "Runs", Jobs: "Jobs", Steps: "Steps"}
 
-var navigation_breadcrumbs = []
-#var current_popup_content = []
-var previous_popup_content = []
+const TIPS = ['Enter      Drill down', 'o          Open in browser',
+  'y          Copy URL to unnamed register', 'w or gf    Edit local workflow',
+  'L          View job log', 'F / C      Rerun failed jobs / cancel run', 'R          Switch repository']
+var origin: number
+var localRepo: string
 
-def OpenItem(item_num: string)
-  var found_items = filter(copy(popup_content), $'v:val =~ "{item_num}"')
-  HandleEnter(found_items[0])
+def Badge(item: dict<any>): tuple<string, string>
+  var state: string = item.conclusion ?? item.status
+  if state ==# 'success'
+    return ('✓ success', 'MoreMsg')
+  elseif index(['failure', 'timed_out', 'startup_failure', 'action_required'], state) >= 0
+    return ('✗ ' .. state, 'ErrorMsg')
+  elseif index(['cancelled', 'skipped', 'neutral', 'stale'], state) >= 0
+    return ('– ' .. state, 'Comment')
+  endif
+  return ('● ' .. state, 'Special')
 enddef
 
-export def HandleEnter(line: string): void
-  if line =~ '(PATH: \zs\S\+)'
-    OpenWorkflow(line)
-  elseif line =~ '(Run ID: \zs\d\+)'
-    OpenWorkflowRun(line)
+def Row(level: string, item: dict<any>): dict<any>
+  if level == Level.Workflows
+    var suffix: string = item.state ==# 'active' ? '' : $' [{item.state}]'
+    return {text: item.name .. suffix .. '  ·  ' .. fnamemodify(item.path, ':t'), item: item}
   endif
+  const badge = Badge(item)
+  var text: string = item.name ?? ''
+  if level == Level.Runs
+    text = $'#{item.run_number}  {item.head_branch}  ·  {item.display_title}  ·  {item.event}  {item.created_at[: 9]}'
+  endif
+  return {text: badge[0] .. '  ' .. text, style: badge[1], item: item}
 enddef
 
-def HighlightSelection(bufnr: number)
-  if current_selection + 1 > len(popup_content)
-    current_selection = 0
+def EditWorkflow(repo: string, workflow: dict<any>): void
+  if repo !=# localRepo || workflow.path !~# '^\.github/workflows/[^/]\+\.ya\?ml$'
+    echomsg 'No local workflow for this selection. Use o to open GitHub.'
+    return
   endif
-  prop_add(current_selection + 1, 1, {
-    'type': 'highlight',
-    'length': 100,
-    'bufnr': bufnr
+  ui.Request(['git', 'rev-parse', '--show-toplevel'], (root) => {
+    var file: string = trim(root) .. '/' .. workflow.path
+    if !filereadable(file) || !win_gotoid(origin)
+      ui.Message('Workflow unavailable in this checkout · r refresh')
+      return
+    endif
+    ui.Close()
+    execute (&modified && !&hidden ? 'split ' : 'edit ') .. fnameescape(file)
   })
 enddef
 
-export def FilterPopup(winid: number, key: string): number
-  if key ==? 'j' || key ==? "\<Down>" || key ==? "\<Right>"
-    current_selection = (current_selection + 1) % len(popup_content)
-    win_execute(winid, $'call cursor({current_selection}, 0)')
-  elseif key ==? 'k' || key ==? "\<Up>" || key ==? "\<Left>"
-    current_selection = (current_selection - 1 + len(popup_content)) % len(popup_content)
-  elseif key ==? "\<CR>" || key ==? "\<Space>"
-    HandleEnter(popup_content[current_selection])
-  elseif key ==? 'o'
-    OpenInGithub()
-  elseif key ==? 'w'
-    OpenWorkflowFile(popup_content[current_selection])
-  elseif key ==? "\<LeftMouse>"
-    var details = getmousepos()
-    if winid != details.winid
-      popup_hide(winid)
-    else
-      var selected_line = (details.winrow - 2)
-      if selected_line >= len(popup_content)
-        selected_line = len(popup_content) - 1
-      endif
-      if selected_line >= 0
-        win_execute(winid, $'call cursor({selected_line}, 0)')
-        current_selection = selected_line
-        # TODO: add a timing check for real double clicking feel
-        if last_click_line == current_selection
-          HandleEnter(popup_content[current_selection])
-          # prevent triple-click behavior
-          last_click_line = -1
-        else
-          last_click_line = current_selection
-        endif
-
-      endif
-      return 0
-    endif
-  elseif key ==? "\<Esc>" || key ==? 'q'
-    popup_close(winid)
-    redraw!
-    return 1
-  elseif index(['1', '2', '3', '4', '5', '6', '7', '8', '9'], key) != -1
-    OpenItem(key)
-    return 1
-  elseif key ==? "\<BS>"
-    var c = copy(popup_content)
-    popup_content = previous_popup_content
-    previous_popup_content = c
-    popup_settext(active_popup, popup_content)
-    HighlightSelection(winbufnr(active_popup))
-    return 1
-  else
-    echom key
-  endif
-
-  popup_settext(active_popup, popup_content)
-  HighlightSelection(winbufnr(active_popup))
-  redraw
-
-  return 1
-enddef
-
-def RotateLoader(timer: number)
-  if loading
-    spinner_location += 1
-    if spinner_location >= len(spinner)
-      spinner_location = 0
-    endif
-    popup_settext(active_popup, [$'{repeat(" ", 21)}{spinner[spinner_location]}'])
-    timer_start(timer, 'RotateLoader')
-  endif
-enddef
-
-def DecodeWorkflowResponse(channel: channel, workflows_json: string)
-  var workflows: list<dict<any>> = json_decode(workflows_json)
-  popup_content->add('Workflows')
-  popup_content->add('')
-  var workflow_count = 1
-
-  for workflow in workflows
-    var cleaned_workflow_path: string = substitute(workflow.path, '\v(\.github/workflows/|dynamic/)', '', '')
-    popup_content->add($'    {workflow_count}. {workflow.name} (PATH: {cleaned_workflow_path})')
-    workflow_count += 1
-  endfor
-  loading = false
-  popup_settext(active_popup, popup_content)
-  popup_setoptions(active_popup, {'filter': FilterPopup})
-  HighlightSelection(winbufnr(active_popup))
-enddef
-
-def ProcessRepoDetails(channel: channel, msg: string)
-  var git_remote_url = substitute(msg, '\n$', '', '')
-
-  if git_remote_url =~ 'github\.com[:/]'
-    var owner_repo: string = matchstr(git_remote_url, 'github\.com[:/]\zs[^/]*\/[^/]*')
-    var split_values: list<string> = split(owner_repo, '/')
-    var raw_repo: string = split_values[1]
-    raw_repo = substitute(raw_repo, '\.git$', '', '')
-    g:github_actions_owner = split_values[0]
-    g:github_actions_repo = raw_repo
-  else
-    echo "Not a GitHub repository"
-    g:github_actions_owner = ''
-    g:github_actions_repo = ''
-  endif
-  job_start($'gh api repos/{g:github_actions_owner}/{g:github_actions_repo}/actions/workflows --jq ".workflows"', {'out_cb': 'DecodeWorkflowResponse'})
-enddef
-
-def GithubRepoCheck(channel: channel, msg: any)
-  if msg =~ 'true'
-    job_start('git remote get-url origin', {'out_cb': 'ProcessRepoDetails'})
-  else
-    popup_content->add('Repository: No')
-    popup_content->add('This directory is not a Git repository.')
-  endif
-enddef
-
-export def OpenPopup(): void
-  loading = true
-  popup_content = []
-  g:github_actions_last_window = win_getid()
-  # TODO: option time
-  var min_width = 50
-
-  var options = {
-    'border': [1, 1, 1, 1],
-    'borderchars': ['─', '│', '─', '│', '┌', '┐', '┘', '└'],
-    'borderhighlight': ['DiffAdd'],
-    'padding': [1, 1, 1, 1],
-    'pos': 'center',
-    'minwidth': min_width,
-    'mapping': 0,
-    'dragall': true,
-    'title': ' GitHub Actions',
-    'close': 'button',
-  }
-  active_popup = popup_create([$'{repeat(" ", 21)}{spinner[spinner_location]}'], options)
-  job_start('git rev-parse --is-inside-work-tree', {'out_cb': 'GithubRepoCheck'})
-  timer_start(80, 'RotateLoader')
-
-  var bufnr = winbufnr(active_popup)
-  execute 'highlight! GithubActionsCurrentSelection cterm=underline ctermbg=green gui=underline guifg=green guisp=green'
-  prop_type_add('highlight', {'highlight': 'GithubActionsCurrentSelection', 'bufnr': winbufnr(active_popup)})
-enddef
-
-def CheckCollapse(initial_search: string, while_check: string): bool
-  var next_line: string = ''
-  if len(popup_content) > current_selection + 1
-    next_line = popup_content[current_selection + 1]
-  endif
-
-  if next_line =~# initial_search
-    var line_content: string = popup_content[current_selection]
-    var l = current_selection
-    var matches = true
-    while (l + 1 <= len(popup_content) - 1) && popup_content[l + 1] =~# while_check
-      remove(popup_content, l + 1)
-    endwhile
-
-    return true
-  endif
-  return false
-enddef
-
-def ParseWorkflowRun(channel: channel, workflow_runs_json: string)
-  var runs: list<any> = json_decode(workflow_runs_json)
-  var insert_location = current_selection + 1
-
-  var content = extend(copy(navigation_breadcrumbs), [''])
-
-  for run in runs
-    var run_id: string = string(run['id'])
-    var run_status: string = string(run['status'])
-    var run_conclusion: string = string(run['conclusion'])
-    var run_url: string = string(run['html_url'])
-    var run_number: string = string(run['run_number'])
-
-
-    var emoji: string = ''
-    if match(run_conclusion, 'success') != -1
-      emoji = '✅'
-    elseif match(run_conclusion, 'failure') != -1
-      emoji = '❌'
-    else
-      emoji = '⚠️'
-    endif
-
-    # Format the run details with the emoji and parentheses for run_id
-    var run_details = $'        ➤ {emoji} #{run_number} (Run ID: {run_id})'
-    content->add(run_details)
-    #insert(popup_content, run_details, insert_location)
-    #insert_location += 1
-  endfor
-  previous_popup_content = popup_content
-  popup_content = content
-  popup_settext(active_popup, popup_content)
-  #popup_settext(active_popup, content)
-  HighlightSelection(winbufnr(active_popup))
-enddef
-
-export def OpenWorkflow(line: string): void
-  navigation_breadcrumbs = []
-  if line =~# '(PATH: \zs\S\+)'
-    var workflow_path: string = matchstr(line, 'PATH: \zs[^ )]\+')
-
-    if CheckCollapse('Run ID:', 'Run ID:\|Job:\|Step:')
+def Log(repo: string, task: dict<any>): void
+  def Show(data: string): void
+    if !win_gotoid(origin)
+      ui.Close()
       return
     endif
+    ui.Close()
+    botright new
+    setlocal buftype=nofile bufhidden=wipe noswapfile nomodeline nowrap
+    setline(1, empty(data) ? ['No log output'] : split(data, '\n'))
+    setlocal nomodifiable nomodified
+    nnoremap <silent> <buffer> q <Cmd>close<CR>
+  enddef
+  ui.Request(['gh', 'run', 'view', '--repo', repo, '--job', string(task.id), '--log'], Show)
+enddef
 
-    if workflow_path !=# ''
-      navigation_breadcrumbs->add(workflow_path)
-      job_start($'gh api repos/{g:github_actions_owner}/{g:github_actions_repo}/actions/workflows/{workflow_path}/runs --jq ".workflow_runs"', {'out_cb': ParseWorkflowRun})
-    else
-      echoerr "Error: Unable to determine repository or workflow path."
+def Browser(repo: string, level: string, item: dict<any>): void
+  var args: list<string> = level == Level.Workflows ? ['workflow', 'view', string(item.id)]
+    : level == Level.Runs ? ['run', 'view', string(item.id)]
+    : ['run', 'view', '--job', string(item.id)]
+  ui.Run(['gh'] + args + ['--repo', repo, '--web'], (err, _) => {
+    if !empty(err)
+      echomsg err
     endif
+  })
+enddef
+
+# A mutation requires an explicit Y on a separate page. Never repeat it on
+# refresh or stop it when the user closes the picker.
+def ConfirmRun(repo: string, run: dict<any>, retry: bool): void
+  var prompt: string = retry ? 'Rerun failed jobs' : 'Cancel run'
+  var args: list<string> = retry ? ['rerun', string(run.id), '--failed'] : ['cancel', string(run.id)]
+  def Handle(key: string, _: dict<any>): void
+    if key ==# 'Y'
+      ui.Close()
+      ui.Run(['gh', 'run'] + args + ['--repo', repo], (err, _) => {
+        echomsg empty(err) ? $'{prompt} requested for {repo} #{run.run_number}' : err
+      })
+    elseif key ==# 'n'
+      ui.Back()
+    endif
+  enddef
+  ui.Push($'{repo}  ›  #{run.run_number}', () => ui.Rows([
+    {text: prompt .. '?  Y confirm   n back', style: 'WarningMsg'},
+    {text: run.display_title},
+  ]), Handle, ['Y          Confirm', 'n          Go back'])
+enddef
+
+def Browse(repo: string, level: string, workflow: dict<any> = {}, run: dict<any> = {}, task: dict<any> = {}, num: number = 1): void
+  var title: string = repo .. '  ›  '
+  var endpoint: string
+  var field: string
+  if level == Level.Workflows
+    title ..= 'Workflows'
+    endpoint = 'workflows'
+    field = 'workflows'
+  elseif level == Level.Runs
+    title ..= workflow.name
+    endpoint = $'workflows/{workflow.id}/runs'
+    field = 'workflow_runs'
+  elseif level == Level.Jobs
+    title ..= $'#{run.run_number}  ›  Jobs'
+    endpoint = $'runs/{run.id}/jobs'
+    field = 'jobs'
   else
-    echoerr "Error: Not a valid workflow line."
+    title ..= $'#{run.run_number}  ›  {task.name}'
   endif
-enddef
-
-def ParseRunJobs(channel: channel, jobs_json: string)
-  var jobs: list<any> = json_decode(jobs_json)
-  var insert_location = current_selection + 1
-
-  for job in jobs
-    var job_name: string = string(job['name'])
-    var job_status: string = string(job['status'])
-    var job_conclusion: string = string(job['conclusion'])
-    var job_started_at: string = string(job['started_at'])
-
-    var emoji: string = ''
-    if match(job_conclusion, 'success') != -1
-      emoji = '✅'
-    elseif match(job_conclusion, 'failure') != -1
-      emoji = '❌'
-    else
-      emoji = '⚠️'
-    endif
-
-    var job_details = $'            ➤ {emoji} Job: {job_name}'
-
-    insert(popup_content, job_details, insert_location)
-    insert_location += 1
-
-    var steps: list<any> = job['steps']
-    for step in steps
-      var step_name: string = string(step['name'])
-      var step_status: string = string(step['status'])
-      var step_conclusion: string = string(step['conclusion'])
-
-      if match(step_conclusion, 'success') != -1
-        emoji = '✅'
-      elseif match(step_conclusion, 'failure') != -1
-        emoji = '❌'
+  var first: bool = true
+  def Steps(data: dict<any>): void
+    ui.Rows(mapnew(data.steps, (_, item) => Row(level, item)), 'No steps · L job log')
+  enddef
+  def Load(): void
+    if level == Level.Steps
+      if first
+        first = false
+        Steps(task)
       else
-        emoji = '⚠️'
+        ui.Json(['api', $'repos/{repo}/actions/jobs/{task.id}'], Steps)
       endif
-
-      var step_details = $'                ➤ {emoji} Step: {step_name}'
-      insert(popup_content, step_details, insert_location)
-      insert_location += 1
-    endfor
-  endfor
-  popup_settext(active_popup, popup_content)
-  HighlightSelection(winbufnr(active_popup))
-enddef
-
-export def OpenWorkflowRun(line: string): void
-  if line =~ '(Run ID: \zs\d\+)'
-    var run_id: string = matchstr(line, 'Run ID: \zs\d\+')
-
-    if CheckCollapse('Job:', 'Job:\|Step:')
       return
     endif
-
-    var api_url = $'repos/{g:github_actions_owner}/{g:github_actions_repo}/actions/runs/{run_id}/jobs'
-    job_start($'gh api {api_url} --jq ".jobs"', {'out_cb': ParseRunJobs})
-
-  else
-    echoerr "Error: Not a valid Run ID line."
-  endif
-enddef
-
-
-export def OpenInGithub(): void
-  var line = popup_content[current_selection]
-  if line =~ '(PATH: \zs\S\+)'
-    var workflow_path: string = matchstr(line, 'PATH: \zs[^ )]\+')
-
-    if workflow_path != ''
-      var url: string = $'https://github.com/{g:github_actions_owner}/{g:github_actions_repo}/actions/workflows/{workflow_path}'
-      if has("win32")
-        system($'explorer {shellescape(url)}')
-      else
-        system($'open {shellescape(url)}')
+    ui.Json(['api', $'repos/{repo}/actions/{endpoint}?per_page=50&page={num}'], (data) => {
+      var rows: list<dict<any>> = mapnew(data[field], (_, item) => Row(level, item))
+      if data.total_count > num * 50
+        rows->add({text: 'Next page →', more: true, style: 'Special'})
       endif
-    else
-      echo "Error: Unable to determine repository or workflow ID."
-    endif
-  elseif line =~# '(Run ID: \zs\d\+)'
-    var run_id: string = matchstr(line, '(Run ID: \zs\d\+')
-    if run_id != ''
-      var url: string = $'https://github.com/{g:github_actions_owner}/{g:github_actions_repo}/actions/runs/{run_id}'
-      if has("win32")
-        call system($'explorer {shellescape(url)}')
-      else
-        call system($'open {shellescape(url)}')
-      endif
-    endif
-  endif
-enddef
-
-export def OpenWorkflowFile(line: string): void
-  if line =~# '(PATH: \zs\S\+)'
-    var workflow_path: string = matchstr(line, 'PATH: \zs[^ )]\+')
-    var file: string = $'.github/workflows/{workflow_path}'
-    if workflow_path != ''
-      win_gotoid(g:github_actions_last_window)
-      execute $'edit {file}'
+      ui.Rows(rows, 'No ' .. tolower(level) .. ' · r refresh   R repositories')
+    })
+  enddef
+  def Handle(key: string, row: dict<any>): void
+    if key ==# 'R'
+      ui.Repositories((name) => Browse(name, Level.Workflows))
       return
     endif
-  else
-    for lnum in range(line('.') - 1, 1, -1)
-      var buffer_line: string = getline(lnum)
-      if buffer_line =~# '(PATH: \zs\S\+)'
-        var workflow_path: string = matchstr(buffer_line, 'PATH: \zs[^ )]\+')
-        win_gotoid(g:github_actions_last_window)
-        execute $'edit .github/workflows/{workflow_path}'
-        return
+    if has_key(row, 'more') && key ==# 'enter'
+      Browse(repo, level, workflow, run, task, num + 1)
+      return
+    endif
+    var item: dict<any> = level == Level.Steps ? task : get(row, 'item', {})
+    if empty(item)
+      return
+    endif
+    if key ==# 'o' || key ==# "\<C-O>"
+      Browser(repo, level, item)
+    elseif level == Level.Runs && (key ==# 'C' || key ==# 'F')
+      ConfirmRun(repo, item, key ==# 'F')
+    elseif key ==# 'y'
+      setreg('"', item.html_url)
+      echomsg 'Copied ' .. item.html_url
+    elseif key ==# 'w' || key ==# 'gf'
+      EditWorkflow(repo, level == Level.Workflows ? item : workflow)
+    elseif key ==# 'L' && (level == Level.Jobs || level == Level.Steps)
+      Log(repo, item)
+    elseif key ==# 'enter'
+      if level == Level.Workflows
+        Browse(repo, Level.Runs, item)
+      elseif level == Level.Runs
+        Browse(repo, Level.Jobs, workflow, item)
+      elseif level == Level.Jobs
+        Browse(repo, Level.Steps, workflow, run, item)
+      else
+        Log(repo, task)
       endif
-    endfor
+    endif
+  enddef
+  ui.Push(title, Load, Handle, TIPS)
+enddef
+
+export def OpenPopup(repo: string = ''): void
+  if ui.Active() && empty(repo)
+    ui.Close()
+    return
   endif
+  if !empty(repo) && repo !=# '*' && !ui.ValidRepo(repo)
+    echoerr 'Use :GithubActions [OWNER/REPO] or :GithubActions *'
+    return
+  endif
+  origin = win_getid()
+  localRepo = ''
+  ui.Open('GitHub Actions', get(g:, 'github_actions_window_size', 76), get(g:, 'github_actions_window_side', 'center'))
+  if repo ==# '*'
+    ui.Repositories((name) => Browse(name, Level.Workflows))
+  elseif !empty(repo)
+    Browse(repo, Level.Workflows)
+  else
+    BrowseLocal()
+  endif
+enddef
+
+def BrowseLocal(): void
+  def Load(): void
+    ui.Json(['repo', 'view', '--json', 'nameWithOwner'], (data) => {
+      ui.Reset()
+      localRepo = data.nameWithOwner
+      Browse(localRepo, Level.Workflows)
+    })
+  enddef
+  ui.Push('Current repository · R repositories', Load, (key, _) => {
+    if key ==# 'R'
+      ui.Repositories((name) => Browse(name, Level.Workflows))
+    endif
+  }, TIPS)
 enddef

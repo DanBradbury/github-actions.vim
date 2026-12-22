@@ -1,21 +1,19 @@
-name: Lint (vinter)
-on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
-  workflow_dispatch:
+name: Lint
+on: [push, pull_request]
+permissions:
+  contents: read
 jobs:
-  build:
+  vinter:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
-      - uses: actions/setup-ruby@v1
+          persist-credentials: false
+      - uses: actions/checkout@v4
         with:
-          ruby-version: '3.4'
-      - name: lint
-        run: |
-          gem install vinter
-          vinter . --exclude=test/
+          repository: DanBradbury/vinter
+          ref: 5d5d4b1497a771a0e9dc12bacb76665cff6d6626
+          path: .ci-vinter
+          persist-credentials: false
+      - run: cargo install --locked --path .ci-vinter/rust --bin vinter
+      - run: vinter . --exclude=.ci-vinter
