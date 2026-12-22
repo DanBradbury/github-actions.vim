@@ -1,89 +1,51 @@
-# GitHub Actions for Vim
+<div align="center">
+  <h1>github-actions.vim</h1>
+  <a href="https://github.com/DanBradbury/github-actions.vim/actions/workflows/tests.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/DanBradbury/github-actions.vim/tests.yml?branch=main&style=flat-square&label=CI"></a>
+  <a href="https://github.com/DanBradbury/github-actions.vim/actions/workflows/lint.yml"><img alt="Vinter lint" src="https://img.shields.io/github/actions/workflow/status/DanBradbury/github-actions.vim/lint.yml?branch=main&style=flat-square&label=vinter"></a>
+  <a href="https://www.vim.org"><img alt="Vim 9.2+" src="https://img.shields.io/badge/Vim-9.2%2B-019733?style=flat-square"></a>
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square"></a>
+</div>
 
-`github-actions.vim` provides a convenient way to view and interact with GitHub Actions directly in vim.
+Follow a failed GitHub Actions run from its workflow to the exact job log in Vim. Search the log with `/`, close it with `q`, or jump to the workflow YAML in your checkout.
 
-https://github.com/user-attachments/assets/22c821bf-8dc0-4260-a00e-b3282685d493
-
----
-
-## Requirements
-
-- Vim 9.0+
-- The `gh` CLI tool must be installed and authenticated. You can install it from [GitHub CLI](https://cli.github.com/).
-
----
-
-## Features
-
-- Lists GitHub Actions workflows for the current repository.
-- Allows you to open workflow details in your default browser.
-- Toggle the GitHub Actions sidebar on and off.
-
----
-
-## Usage
-
-### Commands
-
-- `:GithubActions`
-  Opens/toggles the GitHub Actions popup
-
-### Popup Keybindings
-
-- `Number keys`
-Open workflow listed with the given number
-- `Enter` on a workflow line to open the workflow in your default browser.
-- `Backspace`
-Go back to previous page content
-- `o`
-Open whats under the cursor in GitHub (Workflow, Workflow run)
-- `w`
-Open workflow file in the last active buffer
-
----
-
-## Configuration
-
-You can customize the behavior of the plugin using the following global variables:
-
-### `g:github_actions_window_side`
-
-Specifies the side of the window where the GitHub Actions sidebar will open.
-Possible values: `'left'` (default) or `'right'`.
-
-Example:
-
-```vim
-let g:github_actions_window_side = 'right'
+```text
+╔ GitHub Actions  ·  / find   ? keys   q close ═══════════════╗
+║ octo/widgets  ›  CI                                         ║
+║ 1  ✗ failure  #89  main  ·  Update build image               ║
+║ 2  ● in_progress  #88  docs  ·  Check links                 ║
+║ 3  ✓ success  #87  main  ·  Refresh dependencies            ║
+╚═════════════════════════════════════════════════════════════╝
 ```
 
-### `g:github_actions_window_size`
+## Get started
 
-Specifies the width of the GitHub Actions sidebar buffer.
-Default: `50`.
-
-Example:
+Install Vim 9.2 with popup windows and jobs, then install [GitHub CLI](https://cli.github.com/) and run `gh auth login`. Add the plugin with your package manager, for example with vim-plug.
 
 ```vim
-let g:github_actions_window_size = 40
+Plug 'DanBradbury/github-actions.vim'
 ```
 
----
+Run `:GithubActions` from a checkout. Use `:GithubActions OWNER/REPO` anywhere or `:GithubActions *` to browse your repositories. Press **Enter** to follow a workflow through runs, jobs and steps. A final Enter opens the job log.
 
-## Troubleshooting
+| Key | Action |
+| --- | --- |
+| `j` / `k`, arrows, `gg` / `G` | Move, jump to first or last |
+| `Enter`, `l`, `1`–`9` | Open selection or numbered row |
+| `/`, then Enter | Fuzzy filter this page. Esc clears |
+| `h`, Backspace | Go back with selection and filter intact |
+| `r` / `R` | Refresh / switch repository |
+| `o` / `y` | Open on GitHub / copy URL to the unnamed register |
+| `w`, `gf` | Edit local workflow YAML from any level |
+| `L` | Open a job log in a read-only split |
+| `F` / `C` on a run | Rerun failed jobs / cancel run. Confirm with uppercase `Y` |
+| `?` / `q` | Show keys / close |
 
-- **Error: Unable to fetch workflows. Ensure the gh CLI is authenticated.**
-  Ensure that the `gh` CLI is installed and authenticated with your GitHub account.
+## Personalize
 
-- **Not a GitHub repository**
-  The plugin only works in directories that are Git repositories hosted on GitHub.
+```vim
+let g:github_actions_window_side = 'right'  " center (default), left or right
+let g:github_actions_window_size = 68       " default 76, limited by screen width
+nnoremap <leader>ga <Cmd>GithubActions<CR>
+```
 
----
-
-## License
-
-This plugin is open-source and available under the MIT License.
-
----
-
-Enjoy using `github-actions.vim`! 🎉
+For more detail see [Vim help](doc/github_actions.txt) or `:help github-actions`. See [CONTRIBUTING.md](CONTRIBUTING.md) for local tests and development.

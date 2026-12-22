@@ -1,0 +1,43 @@
+*github_actions.txt*  GitHub Actions for Vim 9.2              *github-actions*
+
+Requires +job, +popupwin and an authenticated GitHub CLI (gh auth login).
+Use the GitHub account and repository defaults configured in gh.
+
+COMMANDS                                                      *:GithubActions*
+:GithubActions              Toggle workflows for the current working directory.
+:GithubActions OWNER/REPO   Browse a repository without a local checkout.
+:GithubActions *            Pick from repositories available to your account.
+                                                        *:GithubActionsToggle*
+:GithubActionsToggle        Same as :GithubActions without arguments.
+
+NAVIGATION                                           *github-actions-mappings*
+  j k / Up Down     Select a row. Click to select, double-click to open.
+  gg / G            Jump to the first or last row.
+  Enter l Right     Open workflow, run, job, steps, then the job log.
+  Space / 1-9       Open selected row or the corresponding numbered row.
+  h Left Backspace  Return to the previous page with its filter and position.
+  /                 Filter the page by fuzzy match. Enter applies the filter.
+  Esc               Clear search or close. CTRL-U clears while typing.
+  r / R             Refresh this page or choose another repository.
+  o / CTRL-O        Open the selection in a browser. Steps use the job URL.
+  y                 Copy that URL to the unnamed register. Paste with p.
+  w / gf            Edit the local YAML. Start from :GithubActions in a
+                    checkout. Opens a split to preserve unsaved changes.
+  L                 View the job log in a scratch split. Use / to search
+                    and q to close. GitHub may expire logs.
+  F / C             On a run, request a rerun of failed jobs or cancellation.
+                    Y confirms, n backs out. This requires write permission.
+  ? / q             Toggle the key list or close the popup.
+
+Select Next page for older runs. Lists show up to 50 items per page and
+100 repositories per page. Search applies to the current page. Use r after
+a run changes. Check :messages for full gh errors. Outside a checkout use
+:GithubActions * or supply OWNER/REPO directly.
+
+OPTIONS                                        *g:github_actions_window_side*
+g:github_actions_window_side   'center' (default), 'left' or 'right'.
+                                               *g:github_actions_window_size*
+g:github_actions_window_size   Content width in columns (default 76).
+
+MIT license. See LICENSE in the plugin directory.
+ vim:tw=78:ts=8:noet:ft=help:norl:

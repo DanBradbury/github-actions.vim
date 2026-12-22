@@ -1,0 +1,25 @@
+name: Vim tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: vim/vim
+          ref: 90d3806e3986da398373a5720b57bf2df9d0b690 # v9.2.1252
+          path: .ci-vim
+          persist-credentials: false
+      - name: Build Vim 9.2
+        working-directory: .ci-vim
+        run: |
+          ./configure --prefix="$RUNNER_TEMP/vim" --with-features=huge --disable-gui --without-x --disable-nls
+          make -j2
+          make install
+          echo "$RUNNER_TEMP/vim/bin" >> "$GITHUB_PATH"
+      - run: vim -Nu NONE -n -i NONE -es -V1 -S tests/test.vim

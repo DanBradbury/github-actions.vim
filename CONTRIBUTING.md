@@ -14,13 +14,22 @@ To develop locally:
 git checkout -b my_new_branch
 ```
 3. Make changes in repo as required
-4. Run `move.sh` to save changes to plugin location for testing
+4. Start Vim from this directory with `vim --cmd 'set rtp^=.'`.
 
 ## Testing
-N/A atm. If someone wants to write some vader tests I'd accept those changes.
 
-## Linting
-If `vint` support vim9script we'd use it but we are in limbo until I finish my other project `vinter`
+Run `vim -Nu NONE -n -i NONE -es -V1 -S tests/test.vim` with Vim 9.2.
+The suite puts a fake gh on PATH inside Vim. Tests run offline and do not
+modify GitHub. Run `vinter .` with [Vinter](https://github.com/DanBradbury/vinter).
+
+## Extending the picker
+
+The picker is a standalone Vim9 module under the plugin's autoload namespace.
+Open it once, then push pages with a title, loader, key handler and help lines.
+Use Json for gh reads and Rows for display. Each row has text, an optional
+highlight style, and any domain data needed by the handler. Keep IDs separate
+from display text. Push a child page for drill-down and use Back to restore
+the parent. Run is for independent jobs that should outlive the popup.
 
 ## Making a Pull Request
 - If your PR refers to or fixes an issue, be sure to add `fixes #XXX` to the PR description. Replacing `XXX` with the respective issue number.
